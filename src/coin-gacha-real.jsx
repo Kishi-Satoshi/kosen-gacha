@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect } from "react";
+import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
 
 /**
  * 古銭ガチャ — 鑑定ショー版（ブース / 1回の鑑定ドラマが主役・実データ）
@@ -315,10 +315,61 @@ function RollButton({ size = 184, onClick, disabled, fx, title = "回す！", su
       <span aria-hidden style={{ position:"absolute", top:"11%", left:"22%", right:"22%", height:"30%", borderRadius:"50%", background:"radial-gradient(120% 100% at 50% 0%, #ffffffcc, #ffffff00 70%)", pointerEvents:"none" }}/>
       <span style={{ position:"relative", zIndex:1, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", height:"100%" }}>
         <span style={{ fontSize:Math.round(size*0.2), fontWeight:800, letterSpacing:4, textShadow:"0 2px 8px #0008, 0 0 14px #ffffff66" }}>{title}</span>
-        {sub && <span style={{ fontFamily:FONT_UI, fontSize:Math.round(size*0.066), marginTop:4, color:"#FCE9A8" }}>{sub}</span>}
-        {note && <span style={{ fontFamily:FONT_UI, fontSize:Math.round(size*0.056), marginTop:1, color:noteColor||"#ffffffbb" }}>{note}</span>}
+        {sub && <span style={{ fontFamily:FONT_UI, fontSize:Math.max(9, Math.round(size*0.066)), marginTop:Math.round(size*0.02), color:"#FCE9A8", whiteSpace:"nowrap" }}>{sub}</span>}
+        {note && <span style={{ fontFamily:FONT_UI, fontSize:Math.max(8.5, Math.round(size*0.056)), marginTop:1, color:noteColor||"#ffffffbb", whiteSpace:"nowrap" }}>{note}</span>}
       </span>
     </button>
+  );
+}
+
+// 画面サイズ（＋ノッチ等のセーフエリア）を読み取る。スマホの高さに合わせてレイアウトを可変にするために使う
+function readViewport() {
+  if (typeof window === "undefined") return { w:390, h:844, top:0, bottom:0 };
+  let top = 0, bottom = 0;
+  try {
+    const p = document.createElement("div");
+    p.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)";
+    document.body.appendChild(p);
+    const cs = getComputedStyle(p);
+    top = parseFloat(cs.paddingTop) || 0; bottom = parseFloat(cs.paddingBottom) || 0;
+    p.remove();
+  } catch { /* 取得できない環境は 0 扱い */ }
+  return { w: window.innerWidth, h: window.innerHeight, top, bottom };
+}
+function useViewport() {
+  const [vp, setVp] = useState(readViewport);
+  useEffect(() => {
+    // スクロールでアドレスバーが出入りする程度の高さ変化（〜140px）は無視して、レイアウトが揺れないようにする
+    const on = () => setVp(prev => {
+      const n = readViewport();
+      const changed = n.w !== prev.w || Math.abs(n.h - prev.h) > 140 || n.top !== prev.top || n.bottom !== prev.bottom;
+      return changed ? n : prev;
+    });
+    window.addEventListener("resize", on); window.addEventListener("orientationchange", on);
+    return () => { window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); };
+  }, []);
+  return vp;
+}
+
+// 中身が画面に収まらない時だけ等比縮小して1画面に収める（ボタンが画面外に出ないように）
+function FitBox({ avail, min = 0.62, children }) {
+  const inner = useRef(null);
+  const [need, setNeed] = useState(0);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setNeed(el.offsetHeight)); // transform は offsetHeight に影響しない
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fit = { h: need, s: need > avail && avail > 0 ? Math.max(min, avail / need) : 1 };
+  const scaled = fit.s < 1 && fit.h > 0;
+  return (
+    <div style={{ width:"100%", height: scaled ? Math.ceil(fit.h * fit.s) : "auto" }}>
+      <div ref={inner} style={{ width:"100%", display:"flex", flexDirection:"column", alignItems:"center", transform: scaled ? `scale(${fit.s})` : undefined, transformOrigin:"top center" }}>
+        {children}
+      </div>
+    </div>
   );
 }
 function Rays({ color }) {
@@ -376,7 +427,7 @@ function CountUp({ to, dur, snd }) {
   return <>{yen(v)}</>;
 }
 
-function CeremonyCard({ item, comment, fx, snd, big, noArt }) {
+function CeremonyCard({ item, comment, fx, snd, big, noArt, tight }) {
   const accent = ACCENT[item.rarity];
   const master = item.rarity === "MASTER";
   const idx = TIER_ORDER.indexOf(item.rarity);
@@ -384,24 +435,24 @@ function CeremonyCard({ item, comment, fx, snd, big, noArt }) {
   const W = big ? 320 : 250;
   return (
     <div style={{ width:"100%", maxWidth:W, textAlign:"center", position:"relative" }}>
-      <div style={{ marginBottom:8 }}><RarityBadge tier={item.rarity}/></div>
+      <div style={{ marginBottom: tight?6:8 }}><RarityBadge tier={item.rarity}/></div>
       {!noArt && (
-      <div className="cg-pop" style={{ position:"relative", margin:"0 auto", borderRadius:18, padding: big?"18px 14px":"12px 10px",
+      <div className="cg-pop" style={{ position:"relative", margin:"0 auto", borderRadius:18, padding: big?"18px 14px":tight?"8px 10px":"12px 10px",
         background: master ? "radial-gradient(120% 120% at 50% 28%, #3a2a08, #140d03)" : "radial-gradient(120% 120% at 50% 28%, #2a2342, #140f24)",
         border:`2px solid ${accent}`, boxShadow:`0 0 34px ${accent}66, inset 0 0 30px #00000066` }}>
         {(master || item.rarity==="LEGEND" || item.rarity==="SSR") && <Sparkles color={accent}/>}
-        <div style={{ display:"flex", justifyContent:"center", alignItems:"center", minHeight: big?150:104 }}>
-          <Art item={item} size={item.type==="note" ? (big?224:150) : (big?168:108)}/>
+        <div style={{ display:"flex", justifyContent:"center", alignItems:"center", minHeight: big?150:tight?80:104 }}>
+          <Art item={item} size={item.type==="note" ? (big?224:tight?120:150) : (big?168:tight?84:108)}/>
         </div>
       </div>
       )}
-      <div className="cg-up" style={{ marginTop:12, fontFamily:FONT_DISP, fontWeight:700, fontSize: big?15:13, color:"#fff", textShadow:"0 1px 6px #000a", animationDelay:".15s" }}>
+      <div className="cg-up" style={{ marginTop: tight?8:12, fontFamily:FONT_DISP, fontWeight:700, fontSize: big?15:13, color:"#fff", textShadow:"0 1px 6px #000a", animationDelay:".15s" }}>
         「{comment}」<span style={{ fontSize:11, color:"#ffffff99", marginLeft:4 }}>― 鑑定士</span>
       </div>
-      <div style={{ marginTop:10, fontFamily:FONT_DISP, fontWeight:800, fontSize: big?18:15, color:"#fff", lineHeight:1.25 }}>{item.name}</div>
+      <div style={{ marginTop: tight?6:10, fontFamily:FONT_DISP, fontWeight:800, fontSize: big?18:15, color:"#fff", lineHeight:1.25 }}>{item.name}</div>
       <div style={{ fontSize:11, color:"#ffffff99", marginTop:2 }}>{item.type==="coin"?"硬貨":"紙幣"} ・ {item.category}</div>
-      <div style={{ marginTop:12, fontFamily:FONT_UI, fontSize:11, color:accent, letterSpacing:4 }}>鑑定額</div>
-      <div className={idx<=2 ? "cg-throb" : undefined} style={{ fontFamily:FONT_UI, fontWeight:900, fontSize: big?40:30, color:accent, textShadow:`0 0 22px ${accent}88`, fontVariantNumeric:"tabular-nums", lineHeight:1.1 }}>
+      <div style={{ marginTop: tight?8:12, fontFamily:FONT_UI, fontSize:11, color:accent, letterSpacing:4 }}>鑑定額</div>
+      <div className={idx<=2 ? "cg-throb" : undefined} style={{ fontFamily:FONT_UI, fontWeight:900, fontSize: big?(tight?36:40):(tight?27:30), color:accent, textShadow:`0 0 22px ${accent}88`, fontVariantNumeric:"tabular-nums", lineHeight:1.1 }}>
         {item.price == null
           ? <span style={{ fontSize: big?28:22 }}>応相談<span style={{ display:"block", fontSize:12, color:"#ffffffcc", marginTop:2, letterSpacing:2 }}>― プライスレス ―</span></span>
           : (fx ? <CountUp to={item.price} dur={dur} snd={snd}/> : yen(item.price))}
@@ -434,7 +485,7 @@ function CardBack({ big }) {
 }
 
 // 1枚のカード：裏向き→タップで3Dフリップして古銭を公開
-function CardFlip({ item, flipped, onFlip, big, fx }) {
+function CardFlip({ item, flipped, onFlip, big, fx, artScale = 1 }) {
   const accent = ACCENT[item.rarity];
   const idx = TIER_ORDER.indexOf(item.rarity);
   const hi = idx <= 3; // SR以上は光バースト
@@ -454,7 +505,7 @@ function CardFlip({ item, flipped, onFlip, big, fx }) {
           border:`${big?2:1.5}px solid ${accent}`, boxShadow:`0 0 ${big?26:9}px ${accent}${hi?"aa":"44"}, inset 0 0 18px #00000066`,
           display:"flex", alignItems:"center", justifyContent:"center", overflow:"hidden" }}>
           {fx && big && (master||item.rarity==="LEGEND"||item.rarity==="SSR") && <Sparkles color={accent}/>}
-          <Art item={item} size={big ? (item.type==="note"?178:140) : 40}/>
+          <Art item={item} size={big ? Math.round((item.type==="note"?178:140) * artScale) : 40}/>
           {big && <span style={{ position:"absolute", top:7, left:7 }}><RarityBadge tier={item.rarity} small/></span>}
         </div>
       </div>
@@ -488,9 +539,16 @@ function PullReveal({ pull, comment, record, best, total, fx, snd, bt, tier, acc
   };
 
   const done = single ? heroFlipped : allFlipped;
+  // 画面の高さに合わせてカードと余白を可変に（小さい端末でもボタンが画面外に出ない）
+  const vp = useViewport();
+  const tight = vp.h < 740;
+  const cardH = Math.round(Math.max(210, Math.min(290, (vp.h - vp.top - vp.bottom) * 0.42)));
+  const cardW = Math.round(cardH * 210 / 290);
+  const padY = tight ? 12 : 22;
+  const gap = tight ? 10 : 16;
   return (
-    <div onClick={done ? onClose : undefined} style={{ position:"absolute", inset:0, overflowY:"auto" }}>
-      {fx && celebrate && <div style={{ position:"absolute", inset:0, zIndex:5, pointerEvents:"none" }}><Confetti rainbow={rainbow}/><CoinRain/></div>}
+    <div onClick={done ? onClose : undefined} style={{ position:"absolute", inset:0, overflowY:"auto", overscrollBehavior:"contain" }}>
+      {fx && celebrate && <div style={{ position:"absolute", inset:0, zIndex:5, pointerEvents:"none", overflow:"hidden" }}><Confetti rainbow={rainbow}/><CoinRain/></div>}
       {fx && celebrate && stampLabel && (
         <div style={{ position:"fixed", top:"24%", left:0, right:0, textAlign:"center", zIndex:6, pointerEvents:"none" }}>
           <span className="cg-stamp" style={{ fontFamily:FONT_DISP, fontWeight:800, fontSize: stampLabel==="特級"?60:48, color:accent,
@@ -499,22 +557,24 @@ function PullReveal({ pull, comment, record, best, total, fx, snd, bt, tier, acc
       )}
       {fx && celebrate && <div style={{ position:"fixed", inset:0, background:"#fff", animation:"cg-flash .55s ease-out forwards", pointerEvents:"none", zIndex:8 }}/>}
 
-      <div style={{ position:"relative", zIndex:3, minHeight:"100%", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", padding:"22px 14px" }}>
+      <div style={{ position:"relative", zIndex:3, minHeight:"100%", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", overflow:"hidden",
+        padding:`calc(${padY}px + env(safe-area-inset-top)) 14px calc(${padY}px + env(safe-area-inset-bottom))` }}>
+       <FitBox avail={vp.h - padY * 2 - vp.top - vp.bottom}>
         {heroFlipped && record && (
-          <div className="cg-pop" style={{ marginBottom:10, fontFamily:FONT_DISP, fontWeight:800, fontSize:15, color:"#15110A", background:"linear-gradient(90deg,#FFE08A,#F3C969)", border:"1px solid #C9A227", borderRadius:999, padding:"5px 18px", boxShadow:"0 0 18px #F3C96988" }}>{heroItem && heroItem.rarity==="MASTER" ? "★ 特級 獲得！ ★" : "自己最高額 更新！"}</div>
+          <div className="cg-pop" style={{ marginBottom: tight ? 8 : 10, fontFamily:FONT_DISP, fontWeight:800, fontSize:15, color:"#15110A", background:"linear-gradient(90deg,#FFE08A,#F3C969)", border:"1px solid #C9A227", borderRadius:999, padding:"5px 18px", boxShadow:"0 0 18px #F3C96988" }}>{heroItem && heroItem.rarity==="MASTER" ? "★ 特級 獲得！ ★" : "自己最高額 更新！"}</div>
         )}
 
         {single ? (
           <>
-            <div onClick={(e)=>e.stopPropagation()} className="cg-deal" style={{ width:210, height:290 }}>
-              <CardFlip item={heroItem} flipped={heroFlipped} onFlip={()=>flipOne(heroIdx)} big fx={fx}/>
+            <div onClick={(e)=>e.stopPropagation()} className="cg-deal" style={{ width:cardW, height:cardH }}>
+              <CardFlip item={heroItem} flipped={heroFlipped} onFlip={()=>flipOne(heroIdx)} big fx={fx} artScale={cardW/210}/>
             </div>
-            {!heroFlipped && <div style={{ marginTop:16, fontFamily:FONT_DISP, fontWeight:800, fontSize:17, color:"#fff", letterSpacing:3, textShadow:`0 0 16px ${accent}`, animation: fx?"cg-blink 1s ease-in-out infinite":"none" }}>タップしてめくる</div>}
-            {heroFlipped && <div className="cg-up" style={{ marginTop:14, width:"100%", display:"flex", justifyContent:"center" }}><CeremonyCard item={heroItem} comment={comment} fx={fx} snd={snd} big noArt/></div>}
+            {!heroFlipped && <div style={{ marginTop:gap, fontFamily:FONT_DISP, fontWeight:800, fontSize:17, color:"#fff", letterSpacing:3, textShadow:`0 0 16px ${accent}`, animation: fx?"cg-blink 1s ease-in-out infinite":"none" }}>タップしてめくる</div>}
+            {heroFlipped && <div className="cg-up" style={{ marginTop: tight ? 8 : 14, width:"100%", display:"flex", justifyContent:"center" }}><CeremonyCard item={heroItem} comment={comment} fx={fx} snd={snd} big noArt tight={tight}/></div>}
           </>
         ) : (
           <>
-            {allFlipped && <div style={{ marginBottom:10 }}><span style={{ fontFamily:FONT_UI, fontWeight:900, color:"#fff", fontSize:13, marginRight:8, letterSpacing:1 }}>最高レア</span><RarityBadge tier={tier}/></div>}
+            {allFlipped && <div style={{ marginBottom: tight ? 8 : 10 }}><span style={{ fontFamily:FONT_UI, fontWeight:900, color:"#fff", fontSize:13, marginRight:8, letterSpacing:1 }}>最高レア</span><RarityBadge tier={tier}/></div>}
             {!allFlipped && <div style={{ marginBottom:12, fontFamily:FONT_DISP, fontWeight:800, fontSize:15, color:"#fff", letterSpacing:2, textShadow:`0 0 14px ${accent}` }}>カードをめくってください</div>}
             <div onClick={(e)=>e.stopPropagation()} className="cg-scroll" style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:7, width:"100%", maxWidth:360 }}>
               {pull.map((it,i)=>(
@@ -523,24 +583,25 @@ function PullReveal({ pull, comment, record, best, total, fx, snd, bt, tier, acc
                 </div>
               ))}
             </div>
-            {!allFlipped && <button className="cg-btn" onClick={(e)=>{ e.stopPropagation(); flipAll(); }} style={{ marginTop:16, fontFamily:FONT_DISP, fontWeight:800, fontSize:16, color:"#15110A", border:"none", background:G.goldBar, padding:"11px 26px", borderRadius:999, boxShadow:"0 3px 0 #8A6014, 0 0 18px #F3C96966", cursor:"pointer", letterSpacing:2 }}>すべてめくる</button>}
-            {allFlipped && <div className="cg-up" style={{ marginTop:16, width:"100%", display:"flex", justifyContent:"center" }}><CeremonyCard item={heroItem} comment={comment} fx={fx} snd={snd}/></div>}
+            {!allFlipped && <button className="cg-btn" onClick={(e)=>{ e.stopPropagation(); flipAll(); }} style={{ marginTop:gap, fontFamily:FONT_DISP, fontWeight:800, fontSize:16, color:"#15110A", border:"none", background:G.goldBar, padding:"11px 26px", borderRadius:999, boxShadow:"0 3px 0 #8A6014, 0 0 18px #F3C96966", cursor:"pointer", letterSpacing:2 }}>すべてめくる</button>}
+            {allFlipped && <div className="cg-up" style={{ marginTop:gap, width:"100%", display:"flex", justifyContent:"center" }}><CeremonyCard item={heroItem} comment={comment} fx={fx} snd={snd} tight={tight}/></div>}
           </>
         )}
 
         {done && (
           <>
-            <div style={{ marginTop:16, display:"flex", gap:18, fontFamily:FONT_UI, fontSize:11, color:"#ffffffcc" }}>
+            <div style={{ marginTop:gap, display:"flex", gap:18, fontFamily:FONT_UI, fontSize:11, color:"#ffffffcc" }}>
               <span>自己最高額 <b style={{ color:C.gold, fontSize:13 }}>{yen(best)}</b></span>
               <span>累計鑑定額 <b style={{ color:C.gold, fontSize:13 }}>{yen(total)}</b></span>
             </div>
-            <div onClick={(e)=>e.stopPropagation()} style={{ marginTop:16, display:"flex", gap:10, width:"100%", maxWidth:340 }}>
+            <div onClick={(e)=>e.stopPropagation()} style={{ marginTop:gap, display:"flex", gap:10, width:"100%", maxWidth:340 }}>
               <button className="cg-btn" onClick={()=>onAgain(pull.length)} style={{ flex:1, fontFamily:FONT_DISP, fontWeight:800, fontSize:18, color:"#fff", border:`2px solid ${C.gold}`, background:"radial-gradient(circle at 50% 30%, #C57BFF, #7A2FB0 70%)", padding:"13px 0", borderRadius:12, boxShadow:"0 4px 0 #4A1C7A", cursor:"pointer", letterSpacing:2 }}>もう一度{pull.length>1 ? `（${pull.length}連）` : ""}</button>
               <button className="cg-btn" onClick={onClose} style={{ flex:"0 0 96px", fontFamily:FONT_UI, fontWeight:800, fontSize:14, color:"#fff", border:"1px solid #ffffff55", background:"rgba(255,255,255,.08)", padding:"13px 0", borderRadius:12, cursor:"pointer" }}>閉じる</button>
             </div>
-            <div style={{ marginTop:10, fontFamily:FONT_UI, fontSize:11, color:"#ffffff77" }}>背景タップでも閉じます</div>
+            <div style={{ marginTop: tight ? 8 : 10, fontFamily:FONT_UI, fontSize:11, color:"#ffffff77" }}>背景タップでも閉じます</div>
           </>
         )}
+       </FitBox>
       </div>
     </div>
   );
@@ -768,6 +829,16 @@ export default function App() {
   const timer = useRef(null);
   const toastT = useRef(null);
   const finishRef = useRef(null);
+  const vp = useViewport();
+  const headerRef = useRef(null);
+  const [headerH, setHeaderH] = useState(84);
+  useLayoutEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setHeaderH(Math.round(el.offsetHeight)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phase]);
 
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
 
@@ -858,6 +929,7 @@ export default function App() {
 
   if (phase === "start") {
     const start = () => { setPhase("home"); setTab("gacha"); };
+    const startM = Math.max(150, Math.min(236, Math.round((vp.h - vp.top - vp.bottom - 300) * 0.73))); // 低い画面ではガチャ機を縮める
     return (
       <div style={{ minHeight:"var(--app-h)", background:"#0b0716", display:"flex", justifyContent:"center" }}>
         <style dangerouslySetInnerHTML={{ __html: css }}/>
@@ -873,7 +945,7 @@ export default function App() {
           <div className="cg-fadeup" style={{ position:"relative", zIndex:1, marginTop:10, fontFamily:FONT_DISP, fontSize:14, letterSpacing:3, color:C.sub, animationDelay:".08s" }}>歴史を、コレクションに。</div>
 
           <div className={`cg-fadeup${fx?" cg-mfloat":""}`} style={{ position:"relative", zIndex:1, marginTop:14, animationDelay:".16s", filter:"drop-shadow(0 0 26px #B06CFF55)" }}>
-            <Machine size={236}/>
+            <Machine size={startM}/>
           </div>
 
           <div className="cg-fadeup" style={{ position:"relative", zIndex:1, marginTop:20, width:"100%", maxWidth:300, animationDelay:".24s" }}>
@@ -888,13 +960,30 @@ export default function App() {
   }
 
   const NAV_H = 64;
+  // ── スマホの画面高に合わせたホームのレイアウト ──
+  // 「回す！」「10連」までがナビに隠れず1画面に収まるよう、ガチャ機とボタンの大きさを画面から算出する
+  const vw = Math.min(vp.w, 460);
+  const homeAvail = vp.h - headerH - NAV_H - vp.bottom
+    - 10 /*上余白*/ - (log.length ? 30 : 0) /*速報*/ - 42 /*ゲージ*/ - 12 /*隙間*/ - 12 /*ナビ上の余白*/;
+  const colW = vw - 28 - 28 - 104 - 14;                       // ガチャ機の列幅
+  const rollPref = Math.max(116, Math.min(168, Math.round(homeAvail * 0.36)));
+  const mSize = Math.max(118, Math.min(206, colW + 8, Math.floor((homeAvail - rollPref) * 220 / 300)));
+  const mH = Math.round(mSize * 300 / 220);
+  const stacked = homeAvail - mH - 188 - 62 - 104 >= 0;        // 余裕がある画面は「回す！」を中央に大きく
+  const rollSize = stacked ? 188 : Math.max(112, Math.min(176, homeAvail - mH));
+  const spare = Math.max(0, homeAvail - mH - rollSize - (stacked ? 62 : 0) - 104);  // 余った高さ（キャンペーン枠ぶんを除く）
+  const railCards = spare >= 30 ? 3 : Math.max(1, Math.min(3, Math.floor((mH - 84) / 68)));
+  const gapA = 12 + Math.min(18, Math.floor(spare / 4)), gapB = 14 + Math.min(14, Math.floor(spare / 5));
+  const bannerLs = mH >= 250 ? 4 : 2;
+  const bannerFs = Math.max(9, Math.min(14, Math.floor((mH - 26) / 12 - bannerLs)));
+  const ms = mSize / 206;
 
   return (
     <div style={{ minHeight:"var(--app-h)", background:"#0b0716", display:"flex", justifyContent:"center" }}>
       <style dangerouslySetInnerHTML={{ __html: css }}/>
       <div style={{ ...shell, paddingBottom: `calc(${NAV_H + 14}px + env(safe-area-inset-bottom))`, fontFamily:FONT_UI, color:C.txt }}>
 
-        <div style={{ position:"sticky", top:0, zIndex:8, padding:"calc(8px + env(safe-area-inset-top)) 12px 8px", background:"rgba(16,8,30,.85)", backdropFilter:"blur(8px)", borderBottom:`1px solid ${C.gold}33` }}>
+        <div ref={headerRef} style={{ position:"sticky", top:0, zIndex:8, padding:"calc(8px + env(safe-area-inset-top)) 12px 8px", background:"rgba(16,8,30,.85)", backdropFilter:"blur(8px)", borderBottom:`1px solid ${C.gold}33` }}>
           <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8 }}>
             <button onClick={() => setPhase("start")} aria-label="タイトルへ" style={{ background:"none", border:"none", textAlign:"left", cursor:"pointer", padding:0, flexShrink:0 }}>
               <Logo scale={0.42}/>
@@ -908,9 +997,9 @@ export default function App() {
         </div>
 
         {tab === "gacha" && (
-          <div style={{ padding:"12px 14px 6px" }}>
+          <div style={{ padding:"10px 14px 6px" }}>
             {log.length > 0 && (
-              <div className="cg-scroll" style={{ overflow:"hidden", borderRadius:999, background:"rgba(0,0,0,.25)", border:`1px solid ${C.gold}22`, padding:"5px 0", marginBottom:10 }}>
+              <div className="cg-scroll" style={{ overflow:"hidden", borderRadius:999, background:"rgba(0,0,0,.25)", border:`1px solid ${C.gold}22`, padding:"4px 0", marginBottom:8 }}>
                 <div style={{ display:"flex", whiteSpace:"nowrap", animation:"cg-marq 18s linear infinite", width:"max-content" }}>
                   {[...log, ...log].map((e,i)=>(
                     <span key={i} style={{ fontSize:11, color:"#fff", padding:"0 14px" }}>
@@ -921,15 +1010,15 @@ export default function App() {
               </div>
             )}
 
-            <div style={{ display:"grid", gridTemplateColumns:"30px minmax(0,1fr) 106px", gap:8, alignItems:"start", marginTop:2 }}>
-              <div style={{ writingMode:"vertical-rl", fontFamily:FONT_DISP, fontWeight:800, fontSize:14, letterSpacing:4, color:"#fff", background:"linear-gradient(180deg,#7A2FB0,#4A1C7A)", border:`1px solid ${C.gold}66`, borderRadius:8, padding:"12px 4px", justifySelf:"start", textShadow:"0 1px 4px #0008", boxShadow:"0 4px 12px #0006" }}>価値ある一枚を、その手に！</div>
+            <div style={{ display:"grid", gridTemplateColumns:"28px minmax(0,1fr) 104px", gap:7, alignItems:"start", marginTop:2 }}>
+              <div style={{ writingMode:"vertical-rl", fontFamily:FONT_DISP, fontWeight:800, fontSize:bannerFs, letterSpacing:bannerLs, color:"#fff", background:"linear-gradient(180deg,#7A2FB0,#4A1C7A)", border:`1px solid ${C.gold}66`, borderRadius:8, padding:"12px 4px", justifySelf:"start", textShadow:"0 1px 4px #0008", boxShadow:"0 4px 12px #0006", maxHeight:mH, overflow:"hidden", whiteSpace:"nowrap" }}>価値ある一枚を、その手に！</div>
               <div style={{ position:"relative", display:"flex", flexDirection:"column", alignItems:"center", minWidth:0 }}>
-                <div style={{ position:"absolute", left:-2, top:118, display:"flex", flexDirection:"column", gap:6, zIndex:2 }}>
+                <div style={{ position:"absolute", left:-2, top:Math.round(118*ms), display:"flex", flexDirection:"column", gap:Math.round(6*ms), zIndex:2 }}>
                   <span style={{ fontSize:9, fontWeight:900, color:"#fff", background:"rgba(20,12,34,.92)", border:`1px solid ${RARITY.SSR.color}`, borderRadius:8, padding:"3px 6px", lineHeight:1.2, textAlign:"center", boxShadow:`0 0 8px ${RARITY.SSR.color}66` }}>初回限定<br/>SSR確定！</span>
                   <span style={{ fontSize:9, fontWeight:900, color:"#fff", background:"rgba(20,12,34,.92)", border:`1px solid ${RARITY.SR.color}`, borderRadius:8, padding:"3px 6px", lineHeight:1.2, textAlign:"center", boxShadow:`0 0 8px ${RARITY.SR.color}66` }}>10連で<br/>SR以上確定</span>
                 </div>
-                <div style={{ position:"absolute", top:44, width:202, height:202, borderRadius:"50%", background:"radial-gradient(circle, #B06CFF55 0%, transparent 64%)", pointerEvents:"none" }}/>
-                <div className={fx?"cg-mfloat":undefined} style={{ position:"relative", zIndex:1 }}><Machine size={206} rolling={busy}/></div>
+                <div style={{ position:"absolute", top:Math.round(44*ms), width:Math.round(202*ms), height:Math.round(202*ms), borderRadius:"50%", background:"radial-gradient(circle, #B06CFF55 0%, transparent 64%)", pointerEvents:"none" }}/>
+                <div className={fx?"cg-mfloat":undefined} style={{ position:"relative", zIndex:1 }}><Machine size={mSize} rolling={busy}/></div>
               </div>
               <div style={{ minWidth:0 }}>
                 <div style={{ borderRadius:10, padding:"5px 8px", background:"radial-gradient(circle at 50% 0%, #3a2a08, #1c1405)", border:`1px solid ${C.gold}`, textAlign:"center", marginBottom:8 }}>
@@ -938,7 +1027,7 @@ export default function App() {
                 </div>
                 <div style={{ fontSize:10, color:C.sub, fontWeight:700, marginBottom:4, whiteSpace:"nowrap" }}>注目のレア古銭</div>
                 <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
-                  {["SSR","SR","R"].map(t => byTier[t].filter(i=>i.price!=null).sort((a,b)=>b.price-a.price)[0]).filter(Boolean).map(it=>{ const r=RARITY[it.rarity]; return (
+                  {["SSR","SR","R"].map(t => byTier[t].filter(i=>i.price!=null).sort((a,b)=>b.price-a.price)[0]).filter(Boolean).slice(0, railCards).map(it=>{ const r=RARITY[it.rarity]; return (
                     <div key={it.id} style={{ background:"#fff", borderRadius:10, border:`2px solid ${r.color}`, padding:"4px 6px", boxShadow:`0 2px 8px ${r.color}44`, minWidth:0, overflow:"hidden" }}>
                       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:4 }}>
                         <RarityBadge tier={it.rarity} small/>
@@ -962,13 +1051,13 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display:"flex", flexDirection:"column", alignItems:"center", marginTop:12 }}>
-              <RollButton size={188} fx={fx} disabled={busy} onClick={() => roll(1)}
+            <div style={{ display:"flex", flexDirection: stacked ? "column" : "row", alignItems:"center", justifyContent:"center", gap: stacked ? 12 : 16, marginTop:gapA }}>
+              <RollButton size={rollSize} fx={fx} disabled={busy} onClick={() => roll(1)}
                 sub="1回 ・ チケット×1"
                 note={canSingle ? "または コイン300" : "残高不足 ・ ＋でチャージ"}
                 noteColor={canSingle ? "#ffffffcc" : "#ffd2d2"} />
-              <div style={{ display:"flex", alignItems:"center", gap:14, marginTop:12 }}>
-                <button className="cg-btn" disabled={busy} onClick={() => roll(10)} style={{ padding:"10px 20px", borderRadius:12, border:`2px solid ${C.gold}aa`, background:"rgba(0,0,0,.25)", color:C.gold, fontFamily:FONT_UI, fontWeight:900, fontSize:14, cursor:"pointer" }}>
+              <div style={{ display:"flex", flexDirection: stacked ? "row" : "column", alignItems:"center", gap: stacked ? 14 : 10 }}>
+                <button className="cg-btn" disabled={busy} onClick={() => roll(10)} style={{ padding:"10px 20px", borderRadius:12, border:`2px solid ${C.gold}aa`, background:"rgba(0,0,0,.25)", color:C.gold, fontFamily:FONT_UI, fontWeight:900, fontSize:14, cursor:"pointer", whiteSpace:"nowrap" }}>
                   10連を回す<span style={{ display:"block", fontSize:10, fontWeight:700, color: canTen?C.sub:"#ff9a9a", marginTop:1 }}>{canTen ? "SR以上1枚確定" : "残高不足"}</span>
                 </button>
                 <div style={{ display:"flex", alignItems:"center", gap:6 }}>
@@ -980,7 +1069,7 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display:"flex", gap:8, marginTop:16 }}>
+            <div style={{ display:"flex", gap:8, marginTop:gapB }}>
               <div style={{ flex:1, borderRadius:14, padding:"10px 12px", background:"linear-gradient(135deg,#16357f,#2a63c4)", color:"#fff", border:"1px solid #ffffff33", boxShadow:"0 6px 18px rgba(0,0,0,.3)", overflow:"hidden", position:"relative" }}>
                 <div style={{ position:"absolute", right:-10, top:-10, width:60, height:60, borderRadius:"50%", background:"#ffffff22" }}/>
                 <div style={{ fontSize:10, color:"#FFD24D", fontWeight:800 }}>期間限定ピックアップ</div>
